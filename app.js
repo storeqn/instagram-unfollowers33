@@ -46,8 +46,23 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)leaveSite()
 document.querySelectorAll('[data-status]').forEach(button=>button.onclick=()=>{const u=state.current;if(!u)return;const records={...state.records,[u]:{status:button.dataset.status,at:new Date().toISOString()}};if(!save({...state,records}))return;const next=nextPending();if(next)select(next);else render();$('open').textContent='فتح الحساب التالي';message(next?'تم حفظ قرارك. الحساب التالي جاهز.':'اكتملت مراجعة القائمة. يمكنك إعادة أي حساب إلى المراجعة.');});
 $('prev').onclick=()=>navigate(-1);$('next').onclick=()=>navigate(1);
 for(const id of ['search','filter','sort'])$(id).addEventListener(id==='search'?'input':'change',()=>{page=0;renderList();});$('pagePrev').onclick=()=>{page--;renderList();};$('pageNext').onclick=()=>{page++;renderList();};
-async function readFiles(files,kind){if(!files.length)throw Error('اختر ملفات المتابعين والمتابَعين أولاً.');const users=new Set();let ignored=0;for(const file of files){if(file.size>50*1024*1024)throw Error('الملف أكبر من 50 ميغابايت. استخدم أجزاء التصدير الأصغر.');let data;try{data=JSON.parse(await file.text());}catch{throw Error('ملف JSON غير صالح: '+file.name);}const result=C.extract(data,kind);result.users.forEach(u=>users.add(u));ignored+=result.ignored;}return {users:[...users],ignored};}
-$('analyze').onclick=async()=>{$('analyze').disabled=true;try{const followers=await readFiles($('followers').files,'followers'),following=await readFiles($('following').files,'following');if(!save(C.merge(state,followers.users,following.users)))return;session=false;departure=null;rememberNavigation();page=0;render();message(`اكتمل التحليل محلياً. ${state.accounts.length} حساب لا يتابعك. تم تجاهل ${followers.ignored+following.ignored} سجل ناقص.`);}catch(e){message(e.message);}finally{$('analyze').disabled=false;}};
+async function readFiles(files,kind){
+if(!files.length)throw Error('اختر ملفات المتابعين والمتابَعين أولاً.');
+const users=new Set(),parts=new Set();let plain=false;
+for(const file of files){
+const match=file.name.match(new RegExp('^'+kind+'(?:_([1-9][0-9]*))?\\.json$','i'));
+if(!match)throw Error('ملف في الحقل الخطأ أو اسم غير معروف: '+file.name);
+if(match[1]){const n=Number(match[1]);if(!Number.isSafeInteger(n)||parts.has(n))throw Error('جزء مكرر أو غير صالح: '+file.name);parts.add(n);}else{if(plain)throw Error('ملف مكرر: '+file.name);plain=true;}
+if(file.size>50*1024*1024)throw Error('الملف أكبر من 50 ميغابايت.');
+let data;try{data=JSON.parse((await file.text()).replace(/^\\uFEFF/,''));}catch{throw Error('ملف JSON غير صالح: '+file.name);}
+let result;try{result=C.extract(data,kind);}catch(e){throw Error(file.name+': '+e.message);}
+result.users.forEach(u=>users.add(u));
+}
+if(plain&&parts.size)throw Error('لا تخلط الملف الكامل مع الأجزاء المرقمة.');
+if(parts.size&&Math.max(...parts)!==parts.size)throw Error('أجزاء ناقصة من ملفات '+kind+'؛ اختر جميع الأجزاء بدءاً من 1.');
+return {users:[...users],ignored:0};
+}
+$('analyze').onclick=async()=>{$('analyze').disabled=true;try{const followers=await readFiles($('followers').files,'followers'),following=await readFiles($('following').files,'following');if(!save(C.merge(state,followers.users,following.users)))return;session=false;departure=null;rememberNavigation();page=0;render();message(`نتيجة ملفات التصدير: ${state.accounts.length} حساب غير متبادل، و${state.counts.following-state.accounts.length} حساب متبادل. تأكد من رفع جميع الأجزاء ومن اختيار كل الوقت عند التصدير. النتائج ليست فحصاً لحظياً.`);}catch(e){message('لم يتم تحديث النتائج؛ القائمة المعروضة إن وجدت من التحليل السابق. '+e.message);}finally{$('analyze').disabled=false;}};
 $('export').onclick=()=>{const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='unfollowers-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 $('backup').onchange=async()=>{const file=$('backup').files[0];if(!file)return;try{if(file.size>50*1024*1024)throw Error('النسخة الاحتياطية كبيرة جداً.');const incoming=C.validate(JSON.parse(await file.text()));const records=Object.assign(Object.create(null),state.records);for(const [u,r] of Object.entries(incoming.records)){if(!records[u]||(r.at||'')>(records[u].at||''))records[u]=r;}const base=state.importedAt?state:incoming;storageBlocked=false;if(save({...base,records})){session=false;departure=null;rememberNavigation();render();message('تم دمج النسخة الاحتياطية مع الاحتفاظ بأحدث قرار لكل حساب.');}}catch(e){message('تعذّر استيراد النسخة الاحتياطية: '+e.message);}finally{$('backup').value='';}};
 window.addEventListener('storage',e=>{if(e.key===KEY&&e.newValue){try{state=C.validate(JSON.parse(e.newValue));session=false;departure=null;rememberNavigation();render();message('تم تحديث التقدم من نافذة أخرى.');}catch{message('تعذّر قراءة التحديث من النافذة الأخرى.');}}});
